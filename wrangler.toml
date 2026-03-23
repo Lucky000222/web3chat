@@ -1,0 +1,9 @@
+﻿name = "web3chat"
+compatibility_date = "2026-03-23"
+pages_build_output_dir = ".vercel/output/static"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "web3chat"
+database_id = "3c13c6fa-8598-4a17-bea6-4686cb282e14"
+preview_database_id = "3c13c6fa-8598-4a17-bea6-4686cb282e14"
