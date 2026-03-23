@@ -223,6 +223,7 @@ export default function ChatClient() {
   const [mounted, setMounted] = useState(false);
   const [uiLang, setUiLang] = useState(getInitialUiLang);
   const [theme, setTheme] = useState(getInitialTheme);
+  const [isMobileView, setIsMobileView] = useState(false);
   const [senderId, setSenderId] = useState("anon");
   const [room, setRoom] = useState("web3chat");
   const [messages, setMessages] = useState([]);
@@ -249,6 +250,7 @@ export default function ChatClient() {
   });
 
   const pollRef = useRef(null);
+  const uiLangRef = useRef(uiLang);
   const messagesScrollRef = useRef(null);
   const shouldScrollToLatestRef = useRef(true);
   const seenLatestIdRef = useRef(0);
@@ -256,6 +258,11 @@ export default function ChatClient() {
   const projectModalTimerRef = useRef(null);
   const toastTimersRef = useRef(new Map());
   const text = UI_TEXT[uiLang] ?? UI_TEXT.zh;
+
+  const getTextByLangRef = useCallback((key) => {
+    const lang = uiLangRef.current === "en" ? "en" : "zh";
+    return UI_TEXT?.[lang]?.[key] ?? UI_TEXT.zh?.[key] ?? "";
+  }, []);
 
   const scrollToLatest = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -312,12 +319,12 @@ export default function ChatClient() {
           setUnreadCount(0);
         }
       } catch (e) {
-        if (!silent) showErrorToast(e?.message ?? text.loadError);
+        if (!silent) showErrorToast(e?.message ?? getTextByLangRef("loadError"));
       } finally {
         if (!silent) setIsLoading(false);
       }
     },
-    [showErrorToast, text.loadError],
+    [getTextByLangRef, showErrorToast],
   );
 
   useEffect(() => {
@@ -328,6 +335,7 @@ export default function ChatClient() {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(LANG_STORAGE_KEY, uiLang);
     }
+    uiLangRef.current = uiLang;
   }, [uiLang]);
 
   useEffect(() => {
@@ -341,12 +349,14 @@ export default function ChatClient() {
 
   useEffect(() => {
     const minHeight = 48;
+    setIsMobileView(window.innerWidth <= 900);
     const computeMax = () => Math.max(120, Math.floor(window.innerHeight * 0.5));
     const nextMax = computeMax();
     setMaxInputHeight(nextMax);
     setInputHeight((h) => Math.min(nextMax, Math.max(minHeight, h)));
 
     const onResize = () => {
+      setIsMobileView(window.innerWidth <= 900);
       const updatedMax = computeMax();
       setMaxInputHeight(updatedMax);
       setInputHeight((h) => Math.min(updatedMax, Math.max(minHeight, h)));
@@ -429,27 +439,51 @@ export default function ChatClient() {
   }, [pollForUnread]);
 
   const sendMessage = useCallback(async () => {
-    const text = draft.trim();
-    if (!text) return;
+    const messageText = draft.trim();
+    if (!messageText) return;
 
     setIsSending(true);
     shouldScrollToLatestRef.current = true;
 
     try {
-      await fetchJson("/api/messages", {
+      const data = await fetchJson("/api/messages", {
         method: "POST",
-        body: JSON.stringify({ text, sender: senderId, room }),
+        body: JSON.stringify({ text: messageText, sender: senderId, room }),
       });
+
+      const created = data?.message
+        ? {
+            id: Number(data.message.id),
+            ts: Number(data.message.ts),
+            sender: String(data.message.sender ?? senderId),
+            text: String(data.message.text ?? messageText),
+          }
+        : null;
 
       setDraft("");
       setPage(1);
-      await loadPage(1, room);
+      setUnreadCount(0);
+      if (created) {
+        seenLatestIdRef.current = Math.max(
+          seenLatestIdRef.current,
+          Number(created.id) || 0,
+        );
+        setMessages((prev) => mergeMessagesKeepHistory(prev, [created]));
+        setTotal((prevTotal) => {
+          const nextTotal = prevTotal + 1;
+          setPageCount(Math.max(1, Math.ceil(nextTotal / PAGE_SIZE)));
+          return nextTotal;
+        });
+      }
+      requestAnimationFrame(() => {
+        scrollToLatest();
+      });
     } catch (e) {
       showErrorToast(e?.message ?? text.sendError);
     } finally {
       setIsSending(false);
     }
-  }, [draft, loadPage, room, senderId, showErrorToast, text.sendError]);
+  }, [draft, room, scrollToLatest, senderId, showErrorToast, text.sendError]);
 
   const showUnreadMessages = useCallback(() => {
     setUnreadCount(0);
@@ -589,7 +623,7 @@ export default function ChatClient() {
     shouldScrollToLatestRef.current = true;
 
     try {
-      await fetchJson("/api/messages", {
+      const data = await fetchJson("/api/messages", {
         method: "POST",
         body: JSON.stringify({
           text: lines.join("\n"),
@@ -597,6 +631,15 @@ export default function ChatClient() {
           room: "project-share",
         }),
       });
+
+      const created = data?.message
+        ? {
+            id: Number(data.message.id),
+            ts: Number(data.message.ts),
+            sender: String(data.message.sender ?? senderId),
+            text: String(data.message.text ?? lines.join("\n")),
+          }
+        : null;
 
       setProjectForm({
         name: "",
@@ -607,7 +650,22 @@ export default function ChatClient() {
       });
       closeProjectModal();
       setPage(1);
-      await loadPage(1, "project-share");
+      setUnreadCount(0);
+      if (created) {
+        seenLatestIdRef.current = Math.max(
+          seenLatestIdRef.current,
+          Number(created.id) || 0,
+        );
+        setMessages((prev) => mergeMessagesKeepHistory(prev, [created]));
+        setTotal((prevTotal) => {
+          const nextTotal = prevTotal + 1;
+          setPageCount(Math.max(1, Math.ceil(nextTotal / PAGE_SIZE)));
+          return nextTotal;
+        });
+      }
+      requestAnimationFrame(() => {
+        scrollToLatest();
+      });
     } catch (e) {
       showErrorToast(e?.message ?? text.publishError);
     } finally {
@@ -615,8 +673,8 @@ export default function ChatClient() {
     }
   }, [
     closeProjectModal,
-    loadPage,
     projectForm,
+    scrollToLatest,
     senderId,
     showErrorToast,
     text.projectFundingRequired,
@@ -668,7 +726,7 @@ export default function ChatClient() {
       <div className="tech-glow tech-glow-a" />
       <div className="tech-glow tech-glow-b" />
 
-      <section className="relative z-10 mx-auto flex h-screen w-full max-w-6xl gap-4 px-4 py-6 sm:py-8">
+      <section className="relative z-10 mx-auto flex h-full w-full max-w-6xl gap-4 px-4 py-6 sm:py-8">
         <aside className="tech-panel room-sidebar w-48 shrink-0 rounded-2xl border border-cyan-300/20 p-3">
           <p className="mb-3 px-2 text-xs font-mono uppercase tracking-[0.18em] text-cyan-100/70">
             {text.rooms}
@@ -811,7 +869,7 @@ export default function ChatClient() {
                   onChange={(event) => setDraft(event.target.value)}
                   maxLength={280}
                   rows={1}
-                  placeholder={text.inputPlaceholder}
+                  placeholder={isMobileView ? "" : text.inputPlaceholder}
                   className="tech-input min-h-12 w-full rounded-xl border px-4 py-3 text-sm text-zinc-100 outline-none"
                   style={{ height: inputHeight }}
                   onKeyDown={(event) => {
